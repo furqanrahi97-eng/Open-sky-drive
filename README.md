@@ -54,3 +54,12 @@ npm run build
 1. Open `android-app/` in Android Studio or build with Gradle + JDK 17 (`compileSdk 36`, `targetSdk 36`).
 2. `FurquanFloatingService.kt` provides the `SYSTEM_ALERT_WINDOW` foreground overlay bubble + persistent notification + drag/save position + quick panel.
 3. Or open the **Live Android Companion** directly in your phone browser via QR code in the **Devices** tab (`/?mode=mobile&pairCode=...`).
+
+---
+
+## 6. Automated GitHub Releases & In-App APK Downloads
+
+- **Workflow**: `.github/workflows/android-release.yml` builds signed Android APKs/AABs, generates `.sha256` checksums, and creates GitHub Releases automatically when semantic tags (`v*`) are pushed.
+- **Connected Repo**: Enter your GitHub `owner/repo` slug in the **Releases** tab (or set `FURQUAN_GITHUB_REPO` in `.env`) to inspect release history, download counts, and verify APK checksums from the official GitHub Releases API.
+- **Documentation**: See `RELEASE_GUIDE.md` for keystore/secrets setup and `CHANGELOG.md` for release history.
+

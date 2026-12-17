@@ -19,7 +19,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -67,8 +71,12 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
                 FurquanAndroidScreen(
+                    initialRepoSlug = prefs.getString("github_repo", BuildConfig.GITHUB_REPO) ?: BuildConfig.GITHUB_REPO,
                     hasOverlayPermission = { Settings.canDrawOverlays(this) },
                     attachedDocPreview = selectedDocText,
+                    onSaveRepoSlug = { slug ->
+                        prefs.edit().putString("github_repo", slug).apply()
+                    },
                     onRequestOverlayPermission = {
                         val intent = Intent(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -153,8 +161,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun FurquanAndroidScreen(
+    initialRepoSlug: String,
     hasOverlayPermission: () -> Boolean,
     attachedDocPreview: String,
+    onSaveRepoSlug: (String) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onToggleFloatingBubble: (Boolean) -> Unit,
     onPickDocument: () -> Unit,
@@ -162,11 +172,29 @@ fun FurquanAndroidScreen(
     onCopyClipboard: (String) -> Unit,
     onSubmitCommand: (String, String, String, (String) -> Unit) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var endpoint by remember { mutableStateOf("http://192.168.1.10:3000") }
     var token by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf("Ready to pair or send authorized command.") }
     var bubbleActive by remember { mutableStateOf(false) }
+
+    // Update Checker & Releases state
+    var repoSlug by remember { mutableStateOf(initialRepoSlug) }
+    var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf<Float?>(null) }
+    var updateMessage by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        if (repoSlug.isNotBlank()) {
+            checkingUpdate = true
+            updateResult = withContext(Dispatchers.IO) { ReleaseUpdater.checkLatestReleases(repoSlug) }
+            checkingUpdate = false
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -182,10 +210,98 @@ fun FurquanAndroidScreen(
             color = Color(0xFF38BDF8)
         )
         Text(
-            text = "Android 16 Mobile Agent, Floating Overlay & Desktop Bridge",
+            text = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) · Android 16 Agent & Update Checker",
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFF94A3B8)
         )
+
+        // Update Notification Card
+        Surface(color = Color(0xFF0B1120), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Release & Update Checker",
+                    color = Color(0xFF38BDF8),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                OutlinedTextField(
+                    value = repoSlug,
+                    onValueChange = { repoSlug = it },
+                    label = { Text("GitHub Repo (owner/repo)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            onSaveRepoSlug(repoSlug)
+                            scope.launch {
+                                checkingUpdate = true
+                                updateMessage = ""
+                                updateResult = withContext(Dispatchers.IO) {
+                                    ReleaseUpdater.checkLatestReleases(repoSlug)
+                                }
+                                checkingUpdate = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (checkingUpdate) "Checking..." else "Check for Updates")
+                    }
+                }
+
+                updateResult?.let { res ->
+                    if (res.error != null) {
+                        Text(text = res.error, color = Color(0xFFFBBF24), style = MaterialTheme.typography.bodySmall)
+                    } else if (res.updateAvailable && res.latestStable != null) {
+                        val rel = res.latestStable
+                        Text(
+                            text = "Update available: ${rel.tagName} (${rel.apkSizeBytes / 1024} KB)",
+                            color = Color(0xFF34D399),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = rel.notes.take(400),
+                            color = Color(0xFFCBD5E1),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        downloadProgress?.let { prog ->
+                            LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth())
+                        }
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    downloadProgress = 0.05f
+                                    updateMessage = "Downloading & verifying SHA-256..."
+                                    val outcome = withContext(Dispatchers.IO) {
+                                        ReleaseUpdater.downloadAndVerifyApk(context, rel) { p ->
+                                            downloadProgress = p
+                                        }
+                                    }
+                                    downloadProgress = null
+                                    outcome.onSuccess { apkFile ->
+                                        updateMessage = "Checksum verified. Opening Android install confirmation..."
+                                        ReleaseUpdater.launchSystemInstaller(context, apkFile)
+                                    }.onFailure { err ->
+                                        updateMessage = "Update failed: ${err.message}"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Download & Install ${rel.tagName}")
+                        }
+                    } else if (res.latestStable != null) {
+                        Text(
+                            text = "Up to date (Latest: ${res.latestStable.tagName})",
+                            color = Color(0xFF94A3B8),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                if (updateMessage.isNotBlank()) {
+                    Text(text = updateMessage, color = Color(0xFF38BDF8), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
 
         OutlinedTextField(
             value = endpoint,
@@ -277,7 +393,7 @@ fun FurquanAndroidScreen(
 
         Surface(
             color = Color(0xFF0B1120),
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 160.dp)
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 140.dp)
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(

@@ -1,0 +1,306 @@
+name: FURQUAN AI Android Release & APK Publisher
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Semantic version tag (e.g. v1.1.0 or v1.2.0-beta.1)'
+        required: false
+        type: string
+      release_type:
+        description: 'Release visibility channel'
+        required: true
+        default: 'stable'
+        type: choice
+        options:
+          - stable
+          - prerelease
+          - draft
+      build_aab:
+        description: 'Also build and attach signed Android App Bundle (.aab)'
+        required: true
+        default: true
+        type: boolean
+      force_overwrite:
+        description: 'Allow overwriting an existing non-stable release (requires explicit authorization)'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-android-project:
+    name: Detect Structure & Validate Gradle
+    runs-on: ubuntu-latest
+    outputs:
+      version_name: ${{ steps.meta.outputs.version_name }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      is_release_trigger: ${{ steps.meta.outputs.is_release_trigger }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      is_draft: ${{ steps.meta.outputs.is_draft }}
+      has_signing_secrets: ${{ steps.signing_check.outputs.has_signing }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect Android project structure & resolve semantic version
+        id: meta
+        run: |
+          set -euo pipefail
+          test -f android-app/settings.gradle.kts
+          test -f android-app/app/build.gradle.kts
+          test -f version.json
+
+          RAW_TAG=""
+          IS_RELEASE="false"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.release_tag }}" ]]; then
+            RAW_TAG="${{ inputs.release_tag }}"
+            IS_RELEASE="true"
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+            RAW_TAG="${{ github.ref_name }}"
+            IS_RELEASE="true"
+          else
+            RAW_TAG="v$(node -p "require('./version.json').versionName")"
+          fi
+
+          CLEAN_VER="${RAW_TAG#v}"
+          if [[ ! "$CLEAN_VER" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid semantic version '$RAW_TAG'. Expected vMAJOR.MINOR.PATCH (optional -beta.N)."
+            exit 1
+          fi
+
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          SUFFIX="${BASH_REMATCH[4]}"
+
+          JSON_CODE="$(node -p "require('./version.json').versionCode || 1")"
+          COMPUTED_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          if (( COMPUTED_CODE < JSON_CODE )); then
+            VERSION_CODE="$JSON_CODE"
+          else
+            VERSION_CODE="$COMPUTED_CODE"
+          fi
+
+          IS_PRE="false"
+          IS_DRAFT="false"
+          if [[ -n "$SUFFIX" || "${{ inputs.release_type }}" == "prerelease" ]]; then
+            IS_PRE="true"
+          fi
+          if [[ "${{ inputs.release_type }}" == "draft" ]]; then
+            IS_DRAFT="true"
+          fi
+
+          echo "tag_name=v${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "is_release_trigger=${IS_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+          echo "is_draft=${IS_DRAFT}" >> "$GITHUB_OUTPUT"
+
+      - name: Check signing secrets availability
+        id: signing_check
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            echo "has_signing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
+            if [[ "${{ steps.meta.outputs.is_release_trigger }}" == "true" ]]; then
+              echo "::error::Missing Android signing secrets! Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in Repository Settings -> Secrets and variables -> Actions. Refusing to publish an improperly signed production APK."
+              exit 1
+            fi
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Validate Gradle dependencies & run lint check
+        working-directory: android-app
+        run: |
+          gradle --no-daemon :app:dependencies :app:lintDebug \
+            -PversionName="${{ steps.meta.outputs.version_name }}" \
+            -PversionCode="${{ steps.meta.outputs.version_code }}" \
+            -PgithubRepo="${{ github.repository }}"
+
+  build-ci-debug:
+    name: Build Debug Verification APK (CI)
+    needs: validate-android-project
+    if: needs.validate-android-project.outputs.is_release_trigger != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Assemble Debug APK
+        working-directory: android-app
+        run: |
+          gradle --no-daemon assembleDebug \
+            -PversionName="${{ needs.validate-android-project.outputs.version_name }}" \
+            -PversionCode="${{ needs.validate-android-project.outputs.version_code }}" \
+            -PgithubRepo="${{ github.repository }}"
+      - name: Upload CI Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FURQUAN-AI-v${{ needs.validate-android-project.outputs.version_name }}-debug-ci
+          path: android-app/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  build-and-publish-release:
+    name: Sign, Verify & Publish GitHub Release
+    needs: validate-android-project
+    if: needs.validate-android-project.outputs.is_release_trigger == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Guard against overwriting existing stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.validate-android-project.outputs.tag_name }}"
+          if gh release view "$TAG" --json isDraft,isPrerelease > /tmp/existing_rel.json 2>/dev/null; then
+            IS_DRAFT=$(node -p "require('/tmp/existing_rel.json').isDraft")
+            IS_PRE=$(node -p "require('/tmp/existing_rel.json').isPrerelease")
+            if [[ "$IS_DRAFT" == "false" && "$IS_PRE" == "false" && "${{ inputs.force_overwrite }}" != "true" ]]; then
+              echo "::error::Stable GitHub Release '$TAG' already exists. Refusing to overwrite without explicit authorization."
+              exit 1
+            fi
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode Release Keystore Securely
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 --decode > /tmp/furquan-release.keystore
+
+      - name: Build Signed Release APK
+        working-directory: android-app
+        env:
+          FURQUAN_KEYSTORE_PATH: /tmp/furquan-release.keystore
+          FURQUAN_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FURQUAN_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FURQUAN_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle --no-daemon assembleRelease \
+            -PversionName="${{ needs.validate-android-project.outputs.version_name }}" \
+            -PversionCode="${{ needs.validate-android-project.outputs.version_code }}" \
+            -PgithubRepo="${{ github.repository }}"
+
+      - name: Build Signed Release AAB
+        if: inputs.build_aab != false
+        working-directory: android-app
+        env:
+          FURQUAN_KEYSTORE_PATH: /tmp/furquan-release.keystore
+          FURQUAN_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FURQUAN_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FURQUAN_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle --no-daemon bundleRelease \
+            -PversionName="${{ needs.validate-android-project.outputs.version_name }}" \
+            -PversionCode="${{ needs.validate-android-project.outputs.version_code }}" \
+            -PgithubRepo="${{ github.repository }}"
+
+      - name: Remove temporary keystore from runner
+        if: always()
+        run: rm -f /tmp/furquan-release.keystore
+
+      - name: Package Release Artifacts & SHA-256 Checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release-dist
+          VER="${{ needs.validate-android-project.outputs.version_name }}"
+          APK_SRC="$(find android-app/app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          test -n "$APK_SRC"
+          APK_DEST="release-dist/FURQUAN-AI-v${VER}-release.apk"
+          cp "$APK_SRC" "$APK_DEST"
+          (cd release-dist && sha256sum "FURQUAN-AI-v${VER}-release.apk" > "FURQUAN-AI-v${VER}-release.apk.sha256")
+
+          AAB_SRC="$(find android-app/app/build/outputs/bundle/release -name '*.aab' 2>/dev/null | head -n 1 || true)"
+          if [[ -n "$AAB_SRC" ]]; then
+            cp "$AAB_SRC" "release-dist/FURQUAN-AI-v${VER}-release.aab"
+            (cd release-dist && sha256sum "FURQUAN-AI-v${VER}-release.aab" > "FURQUAN-AI-v${VER}-release.aab.sha256")
+          fi
+
+      - name: Upload Signed Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: FURQUAN-AI-v${{ needs.validate-android-project.outputs.version_name }}-release
+          path: release-dist/*
+          if-no-files-found: error
+
+      - name: Generate Release Notes
+        run: |
+          VER="${{ needs.validate-android-project.outputs.version_name }}"
+          TAG="${{ needs.validate-android-project.outputs.tag_name }}"
+          SHA="$(cat release-dist/FURQUAN-AI-v${VER}-release.apk.sha256)"
+          {
+            echo "## FURQUAN AI ${TAG}"
+            echo ""
+            echo "**Android Version Code:** ${{ needs.validate-android-project.outputs.version_code }}"
+            echo "**APK SHA-256:** \`${SHA}\`"
+            echo ""
+            echo "### Highlights"
+            PREV_TAG="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+            if [[ -n "$PREV_TAG" ]]; then
+              git log "${PREV_TAG}..HEAD" --pretty=format:"- %s (%h)"
+            else
+              git log -n 15 --pretty=format:"- %s (%h)"
+            fi
+          } > release-notes.md
+
+      - name: Create GitHub Release & Attach APK/AAB
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.validate-android-project.outputs.tag_name }}
+          name: FURQUAN AI ${{ needs.validate-android-project.outputs.tag_name }}
+          body_path: release-notes.md
+          draft: ${{ needs.validate-android-project.outputs.is_draft == 'true' }}
+          prerelease: ${{ needs.validate-android-project.outputs.is_prerelease == 'true' }}
+          fail_on_unmatched_files: true
+          files: release-dist/*

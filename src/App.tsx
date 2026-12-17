@@ -34,6 +34,7 @@ import type {
   MultimodalAttachment,
   PairedDevice,
   ProviderPluginMetadata,
+  ReleaseStatusResponse,
   TaskRecord,
   UsageSummary,
   UserPreferences,
@@ -44,12 +45,13 @@ import { WorkspaceHub } from './components/WorkspaceHub.tsx';
 import { DevicesPanel } from './components/DevicesPanel.tsx';
 import { ModelMarketplacePanel } from './components/ModelMarketplacePanel.tsx';
 import { PrivacyPanel } from './components/PrivacyPanel.tsx';
+import { ReleasesPanel } from './components/ReleasesPanel.tsx';
 import { FloatingAssistant } from './components/FloatingAssistant.tsx';
 import { SetupWizardModal } from './components/SetupWizardModal.tsx';
 import { AndroidCompanionView } from './components/AndroidCompanionView.tsx';
 import { useVoiceAssistant, type VoiceLanguage } from './hooks/useVoiceAssistant.ts';
 
-type MainTab = 'home' | 'models' | 'workspace' | 'devices' | 'privacy';
+type MainTab = 'home' | 'models' | 'releases' | 'workspace' | 'devices' | 'privacy';
 
 const DEFAULT_PREFS: UserPreferences = {
   memoryEnabled: true,
@@ -70,6 +72,7 @@ const DEFAULT_PREFS: UserPreferences = {
   floatingOpacity: 0.94,
   androidOverlayAcknowledged: false,
   accessibilityOptIn: false,
+  githubRepo: '',
 };
 
 const DEFAULT_PROVIDER_STATUS: ModelProviderStatus = {
@@ -142,6 +145,9 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [screenPreviewStream, setScreenPreviewStream] = useState<MediaStream | null>(null);
+  const [releaseStatus, setReleaseStatus] = useState<ReleaseStatusResponse | null>(null);
+  const [releasesLoading, setReleasesLoading] = useState(false);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
 
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -182,9 +188,27 @@ export default function App() {
     [activeConvId]
   );
 
+  const loadReleases = useCallback(async () => {
+    setReleasesLoading(true);
+    try {
+      const res = await fetch('/api/releases/status');
+      if (res.ok) {
+        setReleaseStatus(await res.json());
+      }
+    } catch {
+      // offline or GitHub unreachable
+    } finally {
+      setReleasesLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadState(activeConvId);
   }, [activeConvId, loadState]);
+
+  useEffect(() => {
+    loadReleases();
+  }, [loadReleases]);
 
   // WebSocket live synchronization with automatic reconnection
   useEffect(() => {
@@ -591,6 +615,7 @@ export default function App() {
   const navItems: Array<{ id: MainTab; label: string }> = [
     { id: 'home', label: 'Home' },
     { id: 'models', label: 'Models' },
+    { id: 'releases', label: 'Releases' },
     { id: 'workspace', label: 'Workspace' },
     { id: 'devices', label: 'Devices' },
     { id: 'privacy', label: 'Privacy' },
@@ -697,6 +722,35 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        {/* Non-intrusive Update Checker Notification */}
+        {releaseStatus?.updateAvailable && releaseStatus.latestStable && !updateBannerDismissed && (
+          <div className="border border-emerald-500/40 bg-emerald-950/25 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+            <div className="text-xs">
+              <span className="font-semibold text-emerald-300">
+                FURQUAN AI {releaseStatus.latestStable.tagName} Available
+              </span>
+              <span className="text-slate-300 ml-2">
+                Installed: v{releaseStatus.installedVersion} → Latest Stable:{' '}
+                {releaseStatus.latestStable.tagName}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setActiveTab('releases')}
+                className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 whitespace-nowrap"
+              >
+                View Notes & Download APK
+              </button>
+              <button
+                onClick={() => setUpdateBannerDismissed(true)}
+                className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Non-intrusive Quick-Start Setup Banner */}
         {activeTab === 'home' &&
@@ -1149,6 +1203,30 @@ export default function App() {
               loadState(activeConvId);
             }}
             onUpdatePreferences={handleUpdatePreferences}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeTab === 'releases' && (
+          <ReleasesPanel
+            releaseStatus={releaseStatus}
+            loading={releasesLoading}
+            onRefresh={loadReleases}
+            onSaveRepo={async (repoSlug) => {
+              const res = await fetch('/api/releases/repo', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ githubRepo: repoSlug }),
+              });
+              const data = await res.json();
+              if (res.ok) {
+                setPreferences(data.preferences);
+                setReleaseStatus(data.status);
+                showToast('GitHub repository updated.');
+              } else {
+                showToast(data.error || 'Invalid GitHub repository slug');
+              }
+            }}
             onNotify={showToast}
           />
         )}

@@ -23,6 +23,14 @@ import { SPECIALIZED_AGENTS } from '../server/ai/agents.ts';
 import { PROVIDER_PLUGINS } from '../server/ai/providerPlugins.ts';
 import { runModelInference, testModelConfigConnection } from '../server/ai/modelRouter.ts';
 import { FurquanOrchestrator } from '../server/ai/orchestrator.ts';
+import {
+  compareSemver,
+  downloadAndVerifyReleaseApk,
+  mapGitHubRelease,
+  previewVersionBump,
+  readInstalledVersionMeta,
+  validateGitHubRepoSlug,
+} from '../server/releases.ts';
 
 test('14 specialized agents are defined with tool allowlists and permission boundaries', () => {
   assert.equal(SPECIALIZED_AGENTS.length, 14);
@@ -378,3 +386,65 @@ test('Orchestrator handles calendar/video planning, WAITING_FOR_PERMISSION, appr
 
   db.close();
 });
+
+test('Semantic version comparator, installed version metadata, and bump preview work accurately', () => {
+  assert.equal(compareSemver('1.1.0', '1.0.0'), 1);
+  assert.equal(compareSemver('v2.0.0', '1.9.9'), 1);
+  assert.equal(compareSemver('1.1.0-beta.1', '1.1.0'), -1);
+  assert.equal(compareSemver('1.1.0', '1.1.0'), 0);
+
+  const meta = readInstalledVersionMeta();
+  assert.equal(meta.appName, 'FURQUAN AI');
+  assert.ok(meta.versionCode >= 2);
+
+  const nextMinor = previewVersionBump('minor', false);
+  assert.equal(nextMinor.nextVersionCode, meta.versionCode + 1);
+  assert.ok(nextMinor.nextTag.startsWith('v'));
+});
+
+test('GitHub repo slug validator rejects traversal and maps APK/AAB/checksum assets cleanly', async () => {
+  assert.equal(validateGitHubRepoSlug('https://github.com/furquan-ai/furquan-app.git'), 'furquan-ai/furquan-app');
+  assert.throws(() => validateGitHubRepoSlug('owner/../etc'), /owner\/repo/);
+  assert.throws(() => validateGitHubRepoSlug('https://evil.example.com/a/b/c'), /owner\/repo/);
+
+  const mapped = mapGitHubRelease({
+    id: 42,
+    tag_name: 'v1.2.0',
+    name: 'FURQUAN AI v1.2.0',
+    body: 'Added release automation',
+    published_at: '2026-12-17T00:00:00Z',
+    draft: false,
+    prerelease: false,
+    html_url: 'https://github.com/furquan-ai/furquan-app/releases/tag/v1.2.0',
+    assets: [
+      {
+        id: 1,
+        name: 'FURQUAN-AI-v1.2.0-release.apk',
+        size: 12_500_000,
+        download_count: 18,
+        browser_download_url: 'https://github.com/furquan-ai/furquan-app/releases/download/v1.2.0/FURQUAN-AI-v1.2.0-release.apk',
+        content_type: 'application/vnd.android.package-archive',
+      },
+      {
+        id: 2,
+        name: 'FURQUAN-AI-v1.2.0-release.apk.sha256',
+        size: 96,
+        download_count: 10,
+        browser_download_url: 'https://github.com/furquan-ai/furquan-app/releases/download/v1.2.0/FURQUAN-AI-v1.2.0-release.apk.sha256',
+        content_type: 'text/plain',
+      },
+    ],
+  });
+
+  assert.equal(mapped.version, '1.2.0');
+  assert.equal(mapped.apkAsset?.downloadCount, 18);
+  assert.ok(mapped.checksumAsset);
+
+  await assert.rejects(() =>
+    downloadAndVerifyReleaseApk({
+      downloadUrl: 'https://untrusted-site.example.com/fake.apk',
+      fileName: 'fake.apk',
+    })
+  );
+});
+

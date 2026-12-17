@@ -288,6 +288,7 @@ export interface UserPreferences {
   floatingOpacity: number;
   androidOverlayAcknowledged: boolean;
   accessibilityOptIn: boolean;
+  githubRepo: string;
 }
 
 export interface WorkspaceFileEntry {
@@ -297,4 +298,45 @@ export interface WorkspaceFileEntry {
   size: number;
   modifiedAt: string;
   sha256?: string;
+}
+
+export interface ReleaseAssetInfo {
+  id: number;
+  name: string;
+  sizeBytes: number;
+  downloadCount: number;
+  downloadUrl: string;
+  contentType: string;
+}
+
+export interface GitHubReleaseEntry {
+  id: number;
+  tagName: string;
+  version: string;
+  name: string;
+  body: string;
+  publishedAt: string;
+  draft: boolean;
+  prerelease: boolean;
+  htmlUrl: string;
+  apkAsset?: ReleaseAssetInfo;
+  aabAsset?: ReleaseAssetInfo;
+  checksumAsset?: ReleaseAssetInfo;
+  expectedSha256?: string;
+}
+
+export interface ReleaseStatusResponse {
+  appName: string;
+  installedVersion: string;
+  installedVersionCode: number;
+  installedChannel: 'stable' | 'beta' | 'draft';
+  githubRepo: string;
+  repoUrl: string;
+  configured: boolean;
+  updateAvailable: boolean;
+  latestStable?: GitHubReleaseEntry;
+  releases: GitHubReleaseEntry[];
+  changelogMarkdown: string;
+  fetchedAt: string;
+  error?: string;
 }

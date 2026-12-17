@@ -14,6 +14,12 @@ import { completePairing, createPairingChallenge, revokePairedDevice } from './s
 import { sha256Hex } from './server/security.ts';
 import { isPersistentVaultKeyConfigured } from './server/vault.ts';
 import {
+  downloadAndVerifyReleaseApk,
+  fetchReleasesStatus,
+  previewVersionBump,
+  validateGitHubRepoSlug,
+} from './server/releases.ts';
+import {
   analyzeWorkspaceDocument,
   copyWorkspaceEntry,
   createWorkspaceFolder,
@@ -359,6 +365,62 @@ export async function createFurquanServer() {
       details: `Purged ${removed} encrypted credentials from server vault`,
     });
     res.json({ purgedCount: removed, configs: db.listModelConfigs() });
+  });
+
+  // --- GitHub Releases & APK Update Checker Routes ---
+  app.get('/api/releases/status', async (req, res) => {
+    try {
+      const prefs = db.getPreferences();
+      const repoParam = req.query.repo !== undefined ? String(req.query.repo) : prefs.githubRepo;
+      const status = await fetchReleasesStatus(repoParam);
+      res.json(status);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to inspect releases' });
+    }
+  });
+
+  app.put('/api/releases/repo', async (req, res) => {
+    try {
+      const cleanRepo = validateGitHubRepoSlug(String(req.body?.githubRepo || ''));
+      const updated = db.updatePreferences({ githubRepo: cleanRepo });
+      const status = await fetchReleasesStatus(cleanRepo);
+      res.json({ preferences: updated, status });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid GitHub repository slug' });
+    }
+  });
+
+  app.post('/api/releases/bump-preview', (req, res) => {
+    const bump = req.body?.bump === 'major' || req.body?.bump === 'minor' ? req.body.bump : 'patch';
+    const isBeta = Boolean(req.body?.beta);
+    res.json(previewVersionBump(bump, isBeta));
+  });
+
+  app.post('/api/releases/download-verify', async (req, res) => {
+    try {
+      const downloadUrl = String(req.body?.downloadUrl || '').trim();
+      const fileName = String(req.body?.fileName || 'FURQUAN-AI-release.apk').trim();
+      const expectedSha256 = req.body?.expectedSha256 ? String(req.body.expectedSha256) : undefined;
+      if (!downloadUrl) {
+        res.status(400).json({ error: 'downloadUrl is required' });
+        return;
+      }
+      const result = await downloadAndVerifyReleaseApk({
+        downloadUrl,
+        fileName,
+        expectedSha256,
+      });
+      db.logAudit({
+        actorDevice: 'web-console',
+        action: 'apk_download_verify',
+        resource: result.savedRelPath,
+        decision: 'allowed',
+        details: `Downloaded ${result.sizeBytes} bytes (SHA-256 ${result.computedSha256.slice(0, 12)}, verified=${String(result.checksumVerified)})`,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'APK download or verification failed' });
+    }
   });
 
   // --- Standard & Streaming Chat / Orchestrator Routes ---
