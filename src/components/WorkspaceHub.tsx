@@ -12,16 +12,21 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
-import type { WorkspaceFileEntry } from '../../shared/types.ts';
+import type { AgentDefinition, AuditLogEntry, WorkspaceFileEntry } from '../../shared/types.ts';
+import { AgentsPanel } from './AgentsPanel.tsx';
 
 export function WorkspaceHub({
   offlineMode,
+  agents = [],
+  auditLogs = [],
   onNotify,
 }: {
   offlineMode: boolean;
+  agents?: AgentDefinition[];
+  auditLogs?: AuditLogEntry[];
   onNotify: (msg: string) => void;
 }) {
-  const [subTab, setSubTab] = useState<'files' | 'coding' | 'browser'>('files');
+  const [subTab, setSubTab] = useState<'files' | 'coding' | 'browser' | 'agents'>('files');
   const [currentDir, setCurrentDir] = useState('');
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
   const [selectedPath, setSelectedPath] = useState('projects/starter-automation/main.py');
@@ -252,6 +257,14 @@ export function WorkspaceHub({
             }`}
           >
             Browser Research Agent
+          </button>
+          <button
+            onClick={() => setSubTab('agents')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              subTab === 'agents' ? 'bg-sky-500 text-slate-950' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            AI Agents ({agents.length})
           </button>
         </div>
 
@@ -588,6 +601,7 @@ export function WorkspaceHub({
           )}
         </div>
       )}
+      {subTab === 'agents' && <AgentsPanel agents={agents} auditLogs={auditLogs} />}
     </div>
   );
 }

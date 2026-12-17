@@ -39,6 +39,115 @@ export type PermissionActionType =
   | 'run_command'
   | 'cross_device_exec';
 
+export type ProviderPluginId =
+  | 'ollama'
+  | 'lmstudio'
+  | 'gemini'
+  | 'openai'
+  | 'anthropic'
+  | 'deepseek'
+  | 'qwen'
+  | 'mistral'
+  | 'groq'
+  | 'openrouter'
+  | 'huggingface'
+  | 'custom_openai';
+
+export type ModelCapability = 'text' | 'vision' | 'document' | 'audio' | 'streaming';
+
+export type PricingTier = 'free_local' | 'free_tier_limited' | 'paid_api';
+
+export interface ProviderPluginMetadata {
+  id: ProviderPluginId;
+  displayName: string;
+  protocol: 'ollama' | 'gemini' | 'anthropic' | 'huggingface' | 'openai_compatible';
+  defaultBaseUrl: string;
+  requiresApiKey: boolean;
+  isLocal: boolean;
+  pricingTier: PricingTier;
+  supportedCapabilities: ModelCapability[];
+  suggestedModels: Array<{
+    id: string;
+    label: string;
+    capabilities: ModelCapability[];
+    pricingTier: PricingTier;
+    inputCostPer1M: number;
+    outputCostPer1M: number;
+    ramNote?: string;
+  }>;
+  setupHint: string;
+}
+
+export interface ModelConfig {
+  id: string;
+  providerId: ProviderPluginId;
+  label: string;
+  modelId: string;
+  baseUrl: string;
+  hasApiKey: boolean;
+  maskedApiKey?: string;
+  usesServerEnvKey?: boolean;
+  isLocal: boolean;
+  pricingTier: PricingTier;
+  capabilities: ModelCapability[];
+  enabled: boolean;
+  priority: number;
+  healthStatus: 'connected' | 'unreachable' | 'untested' | 'auth_error' | 'unsupported';
+  lastLatencyMs?: number;
+  lastError?: string;
+  lastTestedAt?: string;
+  inputCostPer1M: number;
+  outputCostPer1M: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UsageLedgerEntry {
+  id: string;
+  configId: string;
+  providerId: ProviderPluginId;
+  modelId: string;
+  tokensIn: number;
+  tokensOut: number;
+  estimatedCostUsd: number;
+  latencyMs: number;
+  success: boolean;
+  createdAt: string;
+}
+
+export interface UsageSummary {
+  totalRequests: number;
+  totalTokensIn: number;
+  totalTokensOut: number;
+  totalEstimatedCostUsd: number;
+  byProvider: Array<{
+    providerId: string;
+    modelId: string;
+    requests: number;
+    tokensIn: number;
+    tokensOut: number;
+    estimatedCostUsd: number;
+  }>;
+}
+
+export interface ConversationThread {
+  id: string;
+  title: string;
+  pinned: boolean;
+  preferredConfigId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MultimodalAttachment {
+  name: string;
+  mimeType: string;
+  kind: 'image' | 'document' | 'audio';
+  sizeBytes: number;
+  textExcerpt?: string;
+  base64Data?: string;
+}
+
 export interface AgentDefinition {
   id: AgentId;
   name: string;
@@ -91,6 +200,11 @@ export interface ChatMessage {
   sourceDevice: 'windows' | 'android' | 'web';
   taskId?: string;
   provider?: string;
+  configId?: string;
+  attachments?: MultimodalAttachment[];
+  tokensIn?: number;
+  tokensOut?: number;
+  estimatedCostUsd?: number;
   createdAt: string;
 }
 
@@ -132,7 +246,9 @@ export interface AuditLogEntry {
 }
 
 export interface ModelProviderStatus {
-  activeProvider: 'ollama' | 'gemini' | 'offline_unavailable';
+  activeProvider: string;
+  activeConfigId?: string;
+  fallbackConfigId?: string;
   offlineMode: boolean;
   ollama: {
     reachable: boolean;
@@ -140,6 +256,11 @@ export interface ModelProviderStatus {
     models: Array<{ name: string; sizeBytes?: number; quantized?: boolean }>;
     selectedModel: string;
     ramBudgetNote: string;
+  };
+  lmStudio: {
+    reachable: boolean;
+    baseUrl: string;
+    models: string[];
   };
   gemini: {
     configured: boolean;
@@ -151,11 +272,22 @@ export interface ModelProviderStatus {
 export interface UserPreferences {
   memoryEnabled: boolean;
   offlineMode: boolean;
-  preferredProvider: 'auto' | 'ollama' | 'gemini';
+  preferredProvider: 'auto' | 'ollama' | 'gemini' | string;
   preferredOllamaModel: string;
+  activeConfigId: string;
+  fallbackConfigId: string;
   voiceLanguage: 'en-IN' | 'hi-IN' | 'hinglish';
   voiceEnabled: boolean;
   wakeWordEnabled: boolean;
+  setupCompleted: boolean;
+  setupBannerDismissed: boolean;
+  floatingEnabled: boolean;
+  floatingX: number;
+  floatingY: number;
+  floatingSize: 'compact' | 'standard' | 'large';
+  floatingOpacity: number;
+  androidOverlayAcknowledged: boolean;
+  accessibilityOptIn: boolean;
 }
 
 export interface WorkspaceFileEntry {

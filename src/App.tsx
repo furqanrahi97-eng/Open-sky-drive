@@ -1,49 +1,81 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Calendar,
+  Check,
+  Edit3,
+  FileText,
   FolderOpen,
+  Image as ImageIcon,
   Laptop,
+  MessageSquarePlus,
   Mic,
   MicOff,
   Monitor,
   OctagonAlert,
+  Pin,
+  Search,
   Send,
   Smartphone,
+  Sparkles,
+  Trash2,
+  Video,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type {
   AgentDefinition,
   AuditLogEntry,
   ChatMessage,
+  ConversationThread,
   MemoryItem,
+  ModelConfig,
   ModelProviderStatus,
+  MultimodalAttachment,
   PairedDevice,
+  ProviderPluginMetadata,
   TaskRecord,
+  UsageSummary,
   UserPreferences,
 } from '../shared/types.ts';
 import { HolographicOrb, deriveOrbState } from './components/HolographicOrb.tsx';
 import { TaskPanel } from './components/TaskPanel.tsx';
 import { WorkspaceHub } from './components/WorkspaceHub.tsx';
 import { DevicesPanel } from './components/DevicesPanel.tsx';
-import { AgentsPanel } from './components/AgentsPanel.tsx';
-import { MemoryPanel } from './components/MemoryPanel.tsx';
+import { ModelMarketplacePanel } from './components/ModelMarketplacePanel.tsx';
+import { PrivacyPanel } from './components/PrivacyPanel.tsx';
+import { FloatingAssistant } from './components/FloatingAssistant.tsx';
+import { SetupWizardModal } from './components/SetupWizardModal.tsx';
 import { AndroidCompanionView } from './components/AndroidCompanionView.tsx';
 import { useVoiceAssistant, type VoiceLanguage } from './hooks/useVoiceAssistant.ts';
 
-type MainTab = 'home' | 'workspace' | 'devices' | 'agents' | 'memory';
+type MainTab = 'home' | 'models' | 'workspace' | 'devices' | 'privacy';
 
 const DEFAULT_PREFS: UserPreferences = {
   memoryEnabled: true,
   offlineMode: false,
   preferredProvider: 'auto',
   preferredOllamaModel: 'qwen2.5:3b',
+  activeConfigId: 'ollama-default',
+  fallbackConfigId: 'gemini-default',
   voiceLanguage: 'en-IN',
   voiceEnabled: true,
   wakeWordEnabled: false,
+  setupCompleted: false,
+  setupBannerDismissed: false,
+  floatingEnabled: true,
+  floatingX: 24,
+  floatingY: 24,
+  floatingSize: 'standard',
+  floatingOpacity: 0.94,
+  androidOverlayAcknowledged: false,
+  accessibilityOptIn: false,
 };
 
 const DEFAULT_PROVIDER_STATUS: ModelProviderStatus = {
   activeProvider: 'offline_unavailable',
+  activeConfigId: 'ollama-default',
+  fallbackConfigId: 'gemini-default',
   offlineMode: false,
   ollama: {
     reachable: false,
@@ -52,11 +84,24 @@ const DEFAULT_PROVIDER_STATUS: ModelProviderStatus = {
     selectedModel: 'qwen2.5:3b',
     ramBudgetNote: '8 GB RAM CPU profile: prefer single 2B-3B Q4_K_M model.',
   },
+  lmStudio: {
+    reachable: false,
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    models: [],
+  },
   gemini: {
     configured: false,
     model: 'gemini-4-hydrogen',
   },
   notice: 'Loading model provider status...',
+};
+
+const DEFAULT_USAGE: UsageSummary = {
+  totalRequests: 0,
+  totalTokensIn: 0,
+  totalTokensOut: 0,
+  totalEstimatedCostUsd: 0,
+  byProvider: [],
 };
 
 export default function App() {
@@ -68,48 +113,78 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFS);
   const [providerStatus, setProviderStatus] = useState<ModelProviderStatus>(DEFAULT_PROVIDER_STATUS);
+  const [plugins, setPlugins] = useState<ProviderPluginMetadata[]>([]);
+  const [modelConfigs, setModelConfigs] = useState<ModelConfig[]>([]);
+  const [usageSummary, setUsageSummary] = useState<UsageSummary>(DEFAULT_USAGE);
+  const [conversations, setConversations] = useState<ConversationThread[]>([]);
+  const [activeConvId, setActiveConvId] = useState<string>('default');
+  const [convSearch, setConvSearch] = useState('');
+  const [renamingConvId, setRenamingConvId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [devices, setDevices] = useState<PairedDevice[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [memory, setMemory] = useState<MemoryItem[]>([]);
+  const [privacyStatus, setPrivacyStatus] = useState({
+    vaultEncryption: 'AES-256-GCM',
+    persistentVaultKeyConfigured: false,
+    storedKeyCount: 0,
+    keysSyncedToDevices: false,
+  });
 
   const [chatInput, setChatInput] = useState('');
+  const [attachments, setAttachments] = useState<MultimodalAttachment[]>([]);
   const [sending, setSending] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [screenPreviewStream, setScreenPreviewStream] = useState<MediaStream | null>(null);
+
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const imageUploadRef = useRef<HTMLInputElement | null>(null);
+  const docUploadRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
-    }, 4000);
+    }, 4200);
   }, []);
 
-  const loadState = useCallback(async () => {
-    try {
-      const res = await fetch('/api/state');
-      if (!res.ok) return;
-      const data = await res.json();
-      setPreferences(data.preferences || DEFAULT_PREFS);
-      setProviderStatus(data.providerStatus || DEFAULT_PROVIDER_STATUS);
-      setAgents(data.agents || []);
-      setTasks(data.tasks || []);
-      setMessages(data.messages || []);
-      setDevices(data.devices || []);
-      setAuditLogs(data.auditLogs || []);
-      setMemory(data.memory || []);
-    } catch {
-      // backend offline or restarting
-    }
-  }, []);
+  const loadState = useCallback(
+    async (sessionOverride?: string) => {
+      try {
+        const sid = sessionOverride || activeConvId || 'default';
+        const res = await fetch(`/api/state?sessionId=${encodeURIComponent(sid)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        setPreferences(data.preferences || DEFAULT_PREFS);
+        setProviderStatus(data.providerStatus || DEFAULT_PROVIDER_STATUS);
+        setPlugins(data.plugins || []);
+        setModelConfigs(data.modelConfigs || []);
+        setUsageSummary(data.usageSummary || DEFAULT_USAGE);
+        setConversations(data.conversations || []);
+        setAgents(data.agents || []);
+        setTasks(data.tasks || []);
+        setMessages(data.messages || []);
+        setDevices(data.devices || []);
+        setAuditLogs(data.auditLogs || []);
+        setMemory(data.memory || []);
+        if (data.privacyStatus) setPrivacyStatus(data.privacyStatus);
+      } catch {
+        // backend restarting
+      }
+    },
+    [activeConvId]
+  );
 
   useEffect(() => {
-    loadState();
-  }, [loadState]);
+    loadState(activeConvId);
+  }, [activeConvId, loadState]);
 
   // WebSocket live synchronization with automatic reconnection
   useEffect(() => {
@@ -134,9 +209,11 @@ export default function App() {
             });
           } else if (msg.type === 'chat_message') {
             const chatMsg = msg.payload as ChatMessage;
-            setMessages((prev) =>
-              prev.some((m) => m.id === chatMsg.id) ? prev : [...prev, chatMsg]
-            );
+            if (chatMsg.sessionId === activeConvId) {
+              setMessages((prev) =>
+                prev.some((m) => m.id === chatMsg.id) ? prev : [...prev, chatMsg]
+              );
+            }
           } else if (msg.type === 'device_update') {
             setDevices(msg.payload as PairedDevice[]);
           } else if (msg.type === 'preferences_update') {
@@ -148,10 +225,10 @@ export default function App() {
             setProviderStatus(p.providerStatus);
           } else if (msg.type === 'emergency_stop') {
             showToast('Emergency Stop halted all active tasks.');
-            loadState();
+            loadState(activeConvId);
           }
         } catch {
-          // ignore invalid frame
+          // ignore malformed frame
         }
       };
       ws.onclose = () => {
@@ -167,11 +244,11 @@ export default function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [loadState, showToast]);
+  }, [activeConvId, loadState, showToast]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [messages.length, streamingText]);
 
   useEffect(() => {
     if (previewVideoRef.current) {
@@ -179,19 +256,43 @@ export default function App() {
     }
   }, [screenPreviewStream]);
 
+  const activeConversation = useMemo(
+    () => conversations.find((c) => c.id === activeConvId),
+    [conversations, activeConvId]
+  );
+
+  const effectiveConfigId =
+    activeConversation?.preferredConfigId || preferences.activeConfigId || modelConfigs[0]?.id || '';
+
+  const filteredConversations = useMemo(() => {
+    const q = convSearch.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter((c) => c.title.toLowerCase().includes(q));
+  }, [conversations, convSearch]);
+
   const sendPrompt = useCallback(
-    async (promptText: string, sourceDevice: 'windows' | 'android' | 'web' = 'web') => {
+    async (
+      promptText: string,
+      opts?: {
+        sourceDevice?: 'windows' | 'android' | 'web';
+        configId?: string;
+        attachments?: MultimodalAttachment[];
+      }
+    ) => {
       const trimmed = promptText.trim();
-      if (!trimmed) return;
+      if (!trimmed) return undefined;
       setSending(true);
+      setStreamingText('');
       try {
-        const res = await fetch('/api/chat', {
+        const res = await fetch('/api/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             prompt: trimmed,
-            sessionId: 'default',
-            sourceDevice,
+            sessionId: activeConvId,
+            sourceDevice: opts?.sourceDevice || 'web',
+            configId: opts?.configId || effectiveConfigId || undefined,
+            attachments: opts?.attachments,
             language:
               preferences.voiceLanguage === 'hi-IN'
                 ? 'hi'
@@ -200,38 +301,190 @@ export default function App() {
                 : 'en',
           }),
         });
-        const data = await res.json();
-        if (res.ok) {
-          loadState();
-          return data.assistantMessage?.content as string | undefined;
-        } else {
-          showToast(data.error || 'Command failed');
+
+        if (!res.ok || !res.body) {
+          showToast('Stream request failed');
+          return undefined;
         }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let finalReply: string | undefined;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            const lines = frame.split('\n');
+            let evType = 'message';
+            let dataRaw = '';
+            for (const line of lines) {
+              if (line.startsWith('event:')) evType = line.slice(6).trim();
+              if (line.startsWith('data:')) dataRaw += line.slice(5).trim();
+            }
+            if (!dataRaw) continue;
+            const parsed = JSON.parse(dataRaw);
+            if (evType === 'delta' && parsed.delta) {
+              setStreamingText((prev) => prev + String(parsed.delta));
+            } else if (evType === 'done') {
+              finalReply = parsed.assistantMessage?.content;
+            } else if (evType === 'error') {
+              showToast(parsed.error || 'Orchestration error');
+            }
+          }
+        }
+
+        setStreamingText('');
+        await loadState(activeConvId);
+        return finalReply;
+      } catch {
+        setStreamingText('');
+        showToast('Failed to contact assistant backend');
+        return undefined;
       } finally {
         setSending(false);
       }
-      return undefined;
     },
-    [preferences.voiceLanguage, loadState, showToast]
+    [activeConvId, effectiveConfigId, loadState, preferences.voiceLanguage, showToast]
   );
 
   const voice = useVoiceAssistant({
     language: preferences.voiceLanguage,
     voiceEnabled: preferences.voiceEnabled,
     onTranscript: async (spoken) => {
-      const reply = await sendPrompt(spoken, mobileMode ? 'android' : 'web');
+      const reply = await sendPrompt(spoken, {
+        sourceDevice: mobileMode ? 'android' : 'web',
+      });
       if (reply) voice.speak(reply);
     },
   });
 
   const handleChatSubmit = async () => {
-    if (!chatInput.trim() || sending) return;
-    const text = chatInput;
+    if ((!chatInput.trim() && attachments.length === 0) || sending) return;
+    const text = chatInput.trim() || 'Analyze attached files';
+    const currentAttachments = [...attachments];
     setChatInput('');
-    const reply = await sendPrompt(text, 'web');
+    setAttachments([]);
+    const reply = await sendPrompt(text, {
+      sourceDevice: 'web',
+      attachments: currentAttachments,
+    });
     if (reply && preferences.voiceEnabled) {
       voice.speak(reply);
     }
+  };
+
+  const handleAttachImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      showToast('Image must be under 4 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      setAttachments((prev) => [
+        ...prev,
+        {
+          name: file.name,
+          mimeType: file.type || 'image/png',
+          kind: 'image',
+          sizeBytes: file.size,
+          base64Data: base64,
+        },
+      ]);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleAttachDocument = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setAttachments((prev) => [
+      ...prev,
+      {
+        name: file.name,
+        mimeType: file.type || 'text/plain',
+        kind: 'document',
+        sizeBytes: file.size,
+        textExcerpt: text.slice(0, 8000),
+      },
+    ]);
+    e.target.value = '';
+  };
+
+  const handleCreateConversation = async () => {
+    const res = await fetch('/api/conversations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: `Session ${conversations.length + 1}`,
+        preferredConfigId: preferences.activeConfigId,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      setConversations(data.conversations);
+      setActiveConvId(data.conversation.id);
+    }
+  };
+
+  const handlePinConversation = async (conv: ConversationThread) => {
+    const res = await fetch(`/api/conversations/${encodeURIComponent(conv.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pinned: !conv.pinned }),
+    });
+    const data = await res.json();
+    if (res.ok) setConversations(data.conversations);
+  };
+
+  const handleSaveRename = async (id: string) => {
+    if (!renameDraft.trim()) {
+      setRenamingConvId(null);
+      return;
+    }
+    const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: renameDraft.trim() }),
+    });
+    const data = await res.json();
+    if (res.ok) setConversations(data.conversations);
+    setRenamingConvId(null);
+  };
+
+  const handleDeleteConversation = async (id: string) => {
+    const res = await fetch(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    const data = await res.json();
+    if (res.ok) {
+      setConversations(data.conversations);
+      if (activeConvId === id) {
+        setActiveConvId(data.conversations[0]?.id || 'default');
+      }
+    }
+  };
+
+  const handleConversationModelChange = async (configId: string) => {
+    if (activeConvId) {
+      await fetch(`/api/conversations/${encodeURIComponent(activeConvId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preferredConfigId: configId }),
+      });
+    }
+    await handleUpdatePreferences({ activeConfigId: configId });
+    await loadState(activeConvId);
   };
 
   const handleTaskAction = async (
@@ -243,9 +496,7 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action }),
     });
-    if (res.ok) {
-      loadState();
-    }
+    if (res.ok) loadState(activeConvId);
   };
 
   const handleEmergencyStop = async () => {
@@ -258,7 +509,7 @@ export default function App() {
     const res = await fetch('/api/emergency-stop', { method: 'POST' });
     const data = await res.json();
     showToast(`Emergency Stop executed (${data.stoppedCount ?? 0} active tasks cancelled).`);
-    loadState();
+    loadState(activeConvId);
   };
 
   const handleUpdatePreferences = async (patch: Partial<UserPreferences>) => {
@@ -278,6 +529,16 @@ export default function App() {
     const res = await fetch(`/api/memory?q=${encodeURIComponent(query)}`);
     const data = await res.json();
     if (res.ok) setMemory(data.items || []);
+  };
+
+  const handlePurgeVault = async () => {
+    const res = await fetch('/api/privacy/purge-vault', { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) {
+      setModelConfigs(data.configs || []);
+      showToast(`Purged ${data.purgedCount} encrypted API keys from server vault.`);
+      loadState(activeConvId);
+    }
   };
 
   const handleToggleScreenPreview = async () => {
@@ -313,7 +574,7 @@ export default function App() {
         onStartVoice={voice.startListening}
         onStopVoice={voice.stopListening}
         onSendPrompt={async (p, src) => {
-          await sendPrompt(p, src);
+          await sendPrompt(p, { sourceDevice: src });
         }}
         onExitMobileMode={() => setMobileMode(false)}
       />
@@ -329,11 +590,13 @@ export default function App() {
 
   const navItems: Array<{ id: MainTab; label: string }> = [
     { id: 'home', label: 'Home' },
+    { id: 'models', label: 'Models' },
     { id: 'workspace', label: 'Workspace' },
     { id: 'devices', label: 'Devices' },
-    { id: 'agents', label: 'Agents' },
-    { id: 'memory', label: 'Memory' },
+    { id: 'privacy', label: 'Privacy' },
   ];
+
+  const activeConfig = modelConfigs.find((c) => c.id === effectiveConfigId);
 
   return (
     <div className="min-h-screen bg-[#050811] text-slate-100 flex flex-col">
@@ -382,8 +645,10 @@ export default function App() {
         <div className="flex flex-wrap items-center justify-between gap-4 border border-slate-800/80 bg-[#0B1120] rounded-xl px-5 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-3 text-slate-300">
             <span>
-              Provider:{' '}
-              <span className="font-mono text-sky-400">{providerStatus.activeProvider}</span>
+              Active Model:{' '}
+              <span className="font-mono text-sky-400">
+                {activeConfig ? activeConfig.label : providerStatus.activeProvider}
+              </span>
             </span>
             <span aria-hidden="true">·</span>
             <span>
@@ -394,8 +659,7 @@ export default function App() {
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              Active Agents:{' '}
-              <span className="font-mono tabular-nums text-slate-100">{agents.length}</span>
+              Agents: <span className="font-mono tabular-nums text-slate-100">{agents.length}</span>
             </span>
           </div>
 
@@ -414,9 +678,7 @@ export default function App() {
             </select>
 
             <button
-              onClick={() =>
-                handleUpdatePreferences({ offlineMode: !preferences.offlineMode })
-              }
+              onClick={() => handleUpdatePreferences({ offlineMode: !preferences.offlineMode })}
               className={`px-3 py-1.5 rounded-lg border transition-colors whitespace-nowrap ${
                 preferences.offlineMode
                   ? 'border-amber-500/50 bg-amber-500/10 text-amber-300'
@@ -436,6 +698,40 @@ export default function App() {
           </div>
         </div>
 
+        {/* Non-intrusive Quick-Start Setup Banner */}
+        {activeTab === 'home' &&
+          !preferences.setupCompleted &&
+          !preferences.setupBannerDismissed && (
+            <div className="border border-sky-500/40 bg-sky-950/25 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <Sparkles className="w-5 h-5 text-sky-400 mt-0.5 shrink-0" />
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    First-Time Ecosystem Setup Available
+                  </h2>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Configure local Ollama/LM Studio or encrypted cloud API keys, floating overlay
+                    preferences, and microphone permissions in 10 guided steps.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => setWizardOpen(true)}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 whitespace-nowrap"
+                >
+                  Launch Setup Wizard
+                </button>
+                <button
+                  onClick={() => handleUpdatePreferences({ setupBannerDismissed: true })}
+                  className="px-3 py-2 text-xs rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800 whitespace-nowrap"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
         {toast && (
           <div className="px-4 py-3 rounded-xl border border-sky-500/40 bg-sky-950/30 text-xs text-sky-200">
             {toast}
@@ -445,7 +741,7 @@ export default function App() {
         {activeTab === 'home' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left Column: Central Holographic Orb, Screen Preview & Quick Ecosystem Actions */}
-            <div className="lg:col-span-5 space-y-6">
+            <div className="lg:col-span-4 space-y-6">
               <section className="border border-slate-800/80 bg-[#0B1120] rounded-xl p-6 flex flex-col items-center space-y-5">
                 <HolographicOrb state={orbState} />
 
@@ -527,103 +823,303 @@ export default function App() {
                   />
                 ) : (
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    Screen capture never runs silently. Click Start Screen Preview to grant explicit browser or Windows desktop sharing permission.
+                    Screen capture never runs silently. Grant explicit browser or Windows desktop
+                    sharing permission whenever you want FURQUAN AI to inspect your viewport.
                   </p>
                 )}
               </section>
 
-              <section className="border border-slate-800/80 bg-[#0B1120] rounded-xl p-5 space-y-3">
-                <h2 className="text-sm font-semibold text-slate-100">Quick Actions</h2>
-                <div className="grid grid-cols-1 gap-2">
-                  <button
-                    onClick={() => sendPrompt('List workspace files and analyze getting-started.txt')}
-                    className="flex items-center gap-2.5 px-3.5 py-2.5 text-xs rounded-lg bg-[#050811] border border-slate-800 hover:border-sky-500/50 text-slate-200 text-left"
-                  >
-                    <FolderOpen className="w-4 h-4 text-sky-400 shrink-0" />
-                    Inspect workspace files and analyze documents
-                  </button>
-                  <button
-                    onClick={() => sendPrompt('Verify code in starter-automation project')}
-                    className="flex items-center gap-2.5 px-3.5 py-2.5 text-xs rounded-lg bg-[#050811] border border-slate-800 hover:border-sky-500/50 text-slate-200 text-left"
-                  >
-                    <Laptop className="w-4 h-4 text-sky-400 shrink-0" />
-                    Run isolated Python verification on starter-automation
-                  </button>
-                  <button
-                    onClick={() => sendPrompt('Send this project to my phone')}
-                    className="flex items-center gap-2.5 px-3.5 py-2.5 text-xs rounded-lg bg-[#050811] border border-slate-800 hover:border-sky-500/50 text-slate-200 text-left"
-                  >
-                    <Smartphone className="w-4 h-4 text-sky-400 shrink-0" />
-                    Package project ZIP & transfer to Android (requires approval)
-                  </button>
-                </div>
+              <section className="border border-slate-800/80 bg-[#0B1120] rounded-xl p-5 space-y-2.5">
+                <h2 className="text-sm font-semibold text-slate-100">Quick Assistant Actions</h2>
+                <button
+                  onClick={() => sendPrompt('List workspace files and analyze getting-started.txt')}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs rounded-lg bg-[#050811] border border-slate-800 hover:border-sky-500/50 text-slate-200 text-left"
+                >
+                  <FolderOpen className="w-4 h-4 text-sky-400 shrink-0" />
+                  Inspect workspace files and documents
+                </button>
+                <button
+                  onClick={() => sendPrompt('Verify code in starter-automation project')}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs rounded-lg bg-[#050811] border border-slate-800 hover:border-sky-500/50 text-slate-200 text-left"
+                >
+                  <Laptop className="w-4 h-4 text-sky-400 shrink-0" />
+                  Run Python verification on starter-automation
+                </button>
+                <button
+                  onClick={() => sendPrompt('Schedule sprint planning calendar meeting tomorrow at 10am')}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs rounded-lg bg-[#050811] border border-slate-800 hover:border-sky-500/50 text-slate-200 text-left"
+                >
+                  <Calendar className="w-4 h-4 text-sky-400 shrink-0" />
+                  Create calendar & schedule workflow
+                </button>
+                <button
+                  onClick={() => sendPrompt('Prepare a video storyboard script for FURQUAN AI launch')}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs rounded-lg bg-[#050811] border border-slate-800 hover:border-sky-500/50 text-slate-200 text-left"
+                >
+                  <Video className="w-4 h-4 text-sky-400 shrink-0" />
+                  Draft video workflow & storyboard
+                </button>
+                <button
+                  onClick={() => sendPrompt('Send this project to my phone')}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs rounded-lg bg-[#050811] border border-slate-800 hover:border-sky-500/50 text-slate-200 text-left"
+                >
+                  <Smartphone className="w-4 h-4 text-sky-400 shrink-0" />
+                  Package project ZIP & transfer to Android
+                </button>
               </section>
             </div>
 
-            {/* Right Column: Assistant Chat + Task Execution State Machine */}
-            <div className="lg:col-span-7 space-y-6">
-              <section className="border border-slate-800/80 bg-[#0B1120] rounded-xl p-5 flex flex-col space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
-                  <h2 className="text-sm font-semibold text-slate-100">
-                    Unified AI Assistant & Orchestrator
-                  </h2>
-                  <span className="text-xs text-slate-400">
-                    Local-first routing · Confirmation-gated execution
-                  </span>
-                </div>
+            {/* Right Column: Multi-Conversation Multimodal Chat + Task Execution State Machine */}
+            <div className="lg:col-span-8 space-y-6">
+              <section className="border border-slate-800/80 bg-[#0B1120] rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-12">
+                {/* Multi-Conversation Sidebar */}
+                <div className="md:col-span-4 border-b md:border-b-0 md:border-r border-slate-800/80 p-3.5 bg-[#070B16] flex flex-col space-y-3 max-h-[470px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-200">Conversations</span>
+                    <button
+                      onClick={handleCreateConversation}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950"
+                    >
+                      <MessageSquarePlus className="w-3.5 h-3.5" />
+                      New
+                    </button>
+                  </div>
 
-                <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                  {messages.length === 0 ? (
-                    <div className="py-8 text-center space-y-2">
-                      <p className="text-sm font-medium text-slate-200">
-                        FURQUAN AI is ready
-                      </p>
-                      <p className="text-xs text-slate-400 max-w-md mx-auto">
-                        Ask a question in English, Hindi, or Hinglish, inspect workspace files, research a public URL, or dispatch a cross-device command.
-                      </p>
-                    </div>
-                  ) : (
-                    messages.map((m) => (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" />
+                    <input
+                      value={convSearch}
+                      onChange={(e) => setConvSearch(e.target.value)}
+                      placeholder="Search chats..."
+                      className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-[#050811] border border-slate-800 text-slate-200 focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
+                    {filteredConversations.map((conv) => (
                       <div
-                        key={m.id}
-                        className={`p-3.5 rounded-xl text-xs leading-relaxed ${
-                          m.role === 'user'
-                            ? 'bg-sky-500/10 border border-sky-500/30 text-slate-100 ml-8'
-                            : 'bg-[#050811] border border-slate-800 text-slate-200 mr-8'
+                        key={conv.id}
+                        className={`p-2 rounded-lg border text-xs transition-colors ${
+                          activeConvId === conv.id
+                            ? 'border-sky-500/50 bg-sky-500/10 text-slate-100'
+                            : 'border-slate-800/70 bg-[#050811] text-slate-300 hover:border-slate-700'
                         }`}
                       >
-                        <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
-                          <span>
-                            {m.role === 'user' ? 'You' : 'FURQUAN AI'} · {m.sourceDevice}
-                          </span>
-                          <span className="font-mono">
-                            {m.provider ? `${m.provider} · ` : ''}
-                            {new Date(m.createdAt).toLocaleTimeString()}
-                          </span>
-                        </div>
-                        <div className="whitespace-pre-wrap">{m.content}</div>
+                        {renamingConvId === conv.id ? (
+                          <div className="flex items-center gap-1">
+                            <input
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onKeyDown={(e) => e.key === 'Enter' && handleSaveRename(conv.id)}
+                              className="flex-1 px-1.5 py-0.5 text-xs rounded bg-[#0B1120] border border-sky-500 text-white"
+                              autoFocus
+                            />
+                            <button
+                              onClick={() => handleSaveRename(conv.id)}
+                              className="p-1 text-emerald-400"
+                              aria-label="Save title"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-1.5">
+                            <button
+                              onClick={() => setActiveConvId(conv.id)}
+                              className="flex-1 text-left truncate font-medium"
+                            >
+                              {conv.pinned ? '[Pinned] ' : ''}
+                              {conv.title}
+                            </button>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                onClick={() => handlePinConversation(conv)}
+                                className={`p-1 rounded hover:bg-slate-800 ${
+                                  conv.pinned ? 'text-sky-400' : 'text-slate-500'
+                                }`}
+                                title="Pin / Unpin"
+                              >
+                                <Pin className="w-3 h-3" />
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setRenamingConvId(conv.id);
+                                  setRenameDraft(conv.title);
+                                }}
+                                className="p-1 rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800"
+                                title="Rename"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                              {conv.id !== 'default' && (
+                                <button
+                                  onClick={() => handleDeleteConversation(conv.id)}
+                                  className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-slate-800"
+                                  title="Delete"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    ))
-                  )}
-                  <div ref={chatEndRef} />
+                    ))}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2 pt-2 border-t border-slate-800/80">
-                  <input
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleChatSubmit()}
-                    placeholder="Type an instruction (e.g. 'Research https://example.com' or 'Verify code')..."
-                    className="flex-1 px-4 py-2.5 text-sm rounded-lg bg-[#050811] border border-slate-800 text-slate-100 focus:outline-none focus:border-sky-500"
-                  />
-                  <button
-                    onClick={handleChatSubmit}
-                    disabled={sending || !chatInput.trim()}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 disabled:opacity-50 whitespace-nowrap"
-                  >
-                    <Send className="w-4 h-4" />
-                    {sending ? 'Running' : 'Send'}
-                  </button>
+                {/* Chat Transcript + Per-Conversation Model Selector + Multimodal Input */}
+                <div className="md:col-span-8 p-5 flex flex-col justify-between space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-100">
+                        {activeConversation?.title || 'Unified AI Assistant'}
+                      </h2>
+                      <p className="text-[11px] text-slate-400">
+                        Local-first routing · Streaming multimodal orchestration
+                      </p>
+                    </div>
+                    <select
+                      aria-label="Conversation model override"
+                      value={effectiveConfigId}
+                      onChange={(e) => handleConversationModelChange(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs rounded-lg bg-[#050811] border border-slate-800 text-sky-300 max-w-[220px]"
+                    >
+                      {modelConfigs.map((cfg) => (
+                        <option key={cfg.id} value={cfg.id}>
+                          {cfg.label} ({cfg.healthStatus})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                    {messages.length === 0 && !streamingText ? (
+                      <div className="py-8 text-center space-y-2">
+                        <p className="text-sm font-medium text-slate-200">FURQUAN AI is ready</p>
+                        <p className="text-xs text-slate-400 max-w-md mx-auto">
+                          Ask a question, upload an image or document, research a public URL, generate
+                          code, or start a cross-device agent workflow.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        {messages.map((m) => (
+                          <div
+                            key={m.id}
+                            className={`p-3.5 rounded-xl text-xs leading-relaxed ${
+                              m.role === 'user'
+                                ? 'bg-sky-500/10 border border-sky-500/30 text-slate-100 ml-6'
+                                : 'bg-[#050811] border border-slate-800 text-slate-200 mr-6'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 mb-1.5">
+                              <span>
+                                {m.role === 'user' ? 'You' : 'FURQUAN AI'} · {m.sourceDevice}
+                              </span>
+                              <span className="font-mono tabular-nums">
+                                {m.provider ? `${m.provider} · ` : ''}
+                                {m.tokensIn || m.tokensOut
+                                  ? `${(m.tokensIn || 0) + (m.tokensOut || 0)} tok · `
+                                  : ''}
+                                {new Date(m.createdAt).toLocaleTimeString()}
+                              </span>
+                            </div>
+                            {m.attachments && m.attachments.length > 0 && (
+                              <div className="mb-1.5 flex flex-wrap gap-1.5">
+                                {m.attachments.map((att, i) => (
+                                  <span
+                                    key={i}
+                                    className="px-2 py-0.5 rounded bg-slate-800/80 text-[10px] font-mono text-sky-300"
+                                  >
+                                    [{att.kind}] {att.name}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <div className="whitespace-pre-wrap">{m.content}</div>
+                          </div>
+                        ))}
+                        {streamingText && (
+                          <div className="p-3.5 rounded-xl text-xs leading-relaxed bg-[#050811] border border-sky-500/40 text-slate-200 mr-6">
+                            <div className="text-[11px] text-sky-400 font-mono mb-1">
+                              FURQUAN AI · Streaming
+                            </div>
+                            <div className="whitespace-pre-wrap">{streamingText}</div>
+                          </div>
+                        )}
+                      </>
+                    )}
+                    <div ref={chatEndRef} />
+                  </div>
+
+                  {/* Attached Files Preview */}
+                  {attachments.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {attachments.map((att, idx) => (
+                        <span
+                          key={`${att.name}-${idx}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 text-xs text-sky-300"
+                        >
+                          {att.name}
+                          <button
+                            onClick={() => setAttachments((p) => p.filter((_, i) => i !== idx))}
+                            className="text-slate-400 hover:text-white"
+                            aria-label="Remove attachment"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Chat Composer */}
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-800/80">
+                    <input
+                      ref={imageUploadRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={handleAttachImage}
+                    />
+                    <input
+                      ref={docUploadRef}
+                      type="file"
+                      accept=".txt,.md,.json,.csv,.py,.ts,.tsx,.js,.html,.xml"
+                      className="hidden"
+                      onChange={handleAttachDocument}
+                    />
+                    <button
+                      onClick={() => imageUploadRef.current?.click()}
+                      title="Attach image for Vision model"
+                      className="p-2.5 rounded-lg border border-slate-800 bg-[#050811] text-slate-300 hover:text-sky-400 hover:border-sky-500/50"
+                    >
+                      <ImageIcon className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => docUploadRef.current?.click()}
+                      title="Attach document excerpt"
+                      className="p-2.5 rounded-lg border border-slate-800 bg-[#050811] text-slate-300 hover:text-sky-400 hover:border-sky-500/50"
+                    >
+                      <FileText className="w-4 h-4" />
+                    </button>
+                    <input
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleChatSubmit()}
+                      placeholder="Type an instruction, upload an image/doc, or speak..."
+                      className="flex-1 px-4 py-2.5 text-sm rounded-lg bg-[#050811] border border-slate-800 text-slate-100 focus:outline-none focus:border-sky-500"
+                    />
+                    <button
+                      onClick={handleChatSubmit}
+                      disabled={sending || (!chatInput.trim() && attachments.length === 0)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Send className="w-4 h-4" />
+                      {sending ? 'Running' : 'Send'}
+                    </button>
+                  </div>
                 </div>
               </section>
 
@@ -642,8 +1138,28 @@ export default function App() {
           </div>
         )}
 
+        {activeTab === 'models' && (
+          <ModelMarketplacePanel
+            plugins={plugins}
+            configs={modelConfigs}
+            usageSummary={usageSummary}
+            preferences={preferences}
+            onConfigsChanged={(cfgs) => {
+              setModelConfigs(cfgs);
+              loadState(activeConvId);
+            }}
+            onUpdatePreferences={handleUpdatePreferences}
+            onNotify={showToast}
+          />
+        )}
+
         {activeTab === 'workspace' && (
-          <WorkspaceHub offlineMode={preferences.offlineMode} onNotify={showToast} />
+          <WorkspaceHub
+            offlineMode={preferences.offlineMode}
+            agents={agents}
+            auditLogs={auditLogs}
+            onNotify={showToast}
+          />
         )}
 
         {activeTab === 'devices' && (
@@ -652,7 +1168,7 @@ export default function App() {
             onDevicesChanged={setDevices}
             onTriggerCrossCommand={async (prompt, src) => {
               setActiveTab('home');
-              await sendPrompt(prompt, src);
+              await sendPrompt(prompt, { sourceDevice: src });
             }}
             onOpenMobileMode={(code) => {
               if (code) setInitialPairCode(code);
@@ -661,18 +1177,59 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'agents' && <AgentsPanel agents={agents} auditLogs={auditLogs} />}
-
-        {activeTab === 'memory' && (
-          <MemoryPanel
+        {activeTab === 'privacy' && (
+          <PrivacyPanel
             preferences={preferences}
-            providerStatus={providerStatus}
             memory={memory}
+            auditLogs={auditLogs}
+            privacyStatus={privacyStatus}
             onUpdatePreferences={handleUpdatePreferences}
             onRefreshMemory={handleRefreshMemory}
+            onPurgeVault={handlePurgeVault}
+            onOpenWizard={() => setWizardOpen(true)}
+            onNotify={showToast}
           />
         )}
       </main>
+
+      <FloatingAssistant
+        preferences={preferences}
+        configs={modelConfigs}
+        activeConfigId={effectiveConfigId}
+        messages={messages}
+        listening={voice.listening}
+        speaking={voice.speaking}
+        sending={sending}
+        streamingText={streamingText}
+        onStartVoice={voice.startListening}
+        onStopVoice={voice.stopListening}
+        onSendPrompt={async (prompt, opts) => {
+          const reply = await sendPrompt(prompt, {
+            sourceDevice: 'web',
+            configId: opts?.configId,
+            attachments: opts?.attachments,
+          });
+          if (reply && preferences.voiceEnabled) voice.speak(reply);
+        }}
+        onSelectConfig={handleConversationModelChange}
+        onUpdatePreferences={handleUpdatePreferences}
+        onOpenDashboard={() => setActiveTab('home')}
+        onNotify={showToast}
+      />
+
+      <SetupWizardModal
+        isOpen={wizardOpen}
+        plugins={plugins}
+        configs={modelConfigs}
+        preferences={preferences}
+        onClose={() => setWizardOpen(false)}
+        onConfigsChanged={(cfgs) => {
+          setModelConfigs(cfgs);
+          loadState(activeConvId);
+        }}
+        onUpdatePreferences={handleUpdatePreferences}
+        onNotify={showToast}
+      />
     </div>
   );
 }

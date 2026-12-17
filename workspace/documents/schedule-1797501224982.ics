@@ -1,0 +1,8 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//FURQUAN AI//Schedule//EN
+BEGIN:VEVENT
+SUMMARY:Schedule sprint planning calendar meeting tomorrow at 10am
+DESCRIPTION:Prepared by FURQUAN AI Planning Agent
+END:VEVENT
+END:VCALENDAR
