@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FURQUAN AI",
+  "version": "1.0.0",
+  "identifier": "com.furquan.ai.desktop",
+  "build": {
+    "devUrl": "http://localhost:3000",
+    "frontendDist": "../../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "FURQUAN AI",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 1024,
+        "minHeight": 700,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:3000 ws://127.0.0.1:3000 http://127.0.0.1:11434"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "windows": {
+      "nsis": {
+        "installerIcon": null,
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

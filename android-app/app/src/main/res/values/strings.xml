@@ -1,0 +1,3 @@
+<resources>
+    <string name="accessibility_service_description">FURQUAN AI uses Accessibility only with your explicit consent to read supported UI labels and execute user-approved automation. It never reads passwords or secure authentication screens.</string>
+</resources>

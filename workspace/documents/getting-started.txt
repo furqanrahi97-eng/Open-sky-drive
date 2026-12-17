@@ -1,0 +1,4 @@
+FURQUAN AI Workspace Documents
+==============================
+All files in workspace/ are sandboxed with path-traversal protection and SHA-256 integrity verification.
+You can create notes, analyze CSV/JSON/TXT files, extract ZIP archives, and transfer files to paired devices.

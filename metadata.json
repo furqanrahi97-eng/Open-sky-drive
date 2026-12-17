@@ -1,0 +1,6 @@
+{
+  "name": "FURQUAN AI",
+  "description": "Cross-platform Windows and Android AI agent ecosystem with local-first model routing, secure device pairing, voice control, and sandboxed coding, file, and browser agents.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
