@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
+      - run: npm install --no-audit --no-fund
       - run: npm run lint
       - run: npm test
       - run: npm run build
@@ -29,7 +29,7 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
-      - run: npm ci
+      - run: npm install --no-audit --no-fund
       - run: npm run build
       - name: Build Tauri NSIS Windows Installer
         working-directory: windows-client/src-tauri
@@ -48,9 +48,17 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Install Android SDK 36 & Build Tools
+        run: |
+          SDK_BIN="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin"
+          yes | "$SDK_BIN/sdkmanager" --licenses >/dev/null || true
+          "$SDK_BIN/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
       - name: Build Debug APK
         working-directory: android-app
-        run: gradle assembleDebug
+        run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: FURQUAN-AI-Android-APK

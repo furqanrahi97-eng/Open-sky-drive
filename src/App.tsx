@@ -72,7 +72,7 @@ const DEFAULT_PREFS: UserPreferences = {
   floatingOpacity: 0.94,
   androidOverlayAcknowledged: false,
   accessibilityOptIn: false,
-  githubRepo: '',
+  githubRepo: 'furqanrahi97-eng/Open-sky-drive',
 };
 
 const DEFAULT_PROVIDER_STATUS: ModelProviderStatus = {

@@ -57,9 +57,10 @@ npm run build
 
 ---
 
-## 6. Automated GitHub Releases & In-App APK Downloads
+## 6. Automated GitHub Releases & Android APK Download
 
-- **Workflow**: `.github/workflows/android-release.yml` builds signed Android APKs/AABs, generates `.sha256` checksums, and creates GitHub Releases automatically when semantic tags (`v*`) are pushed.
-- **Connected Repo**: Enter your GitHub `owner/repo` slug in the **Releases** tab (or set `FURQUAN_GITHUB_REPO` in `.env`) to inspect release history, download counts, and verify APK checksums from the official GitHub Releases API.
+- **Download Latest Android APK**: [FURQUAN AI Releases on GitHub (`furqanrahi97-eng/Open-sky-drive`)](https://github.com/furqanrahi97-eng/Open-sky-drive/releases/latest)
+- **Workflow**: `.github/workflows/android-release.yml` builds signed Android APKs/AABs, generates `.sha256` checksums, and creates GitHub Releases automatically when semantic tags (`v1.0.0`, `v1.0.1`, etc.) are pushed.
+- **Connected Repo**: Configured for `furqanrahi97-eng/Open-sky-drive` in `version.json` and the **Releases** tab to inspect release history, download counts, and verify APK checksums from the official GitHub Releases API.
 - **Documentation**: See `RELEASE_GUIDE.md` for keystore/secrets setup and `CHANGELOG.md` for release history.
 

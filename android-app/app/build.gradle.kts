@@ -1,25 +1,29 @@
-import groovy.json.JsonSlurper
-
 plugins {
-    id("com.android.application") version "8.7.2"
-    id("org.jetbrains.kotlin.android") version "2.0.21"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val versionMetaFile = rootProject.file("../version.json")
-val versionMeta: Map<*, *> = if (versionMetaFile.exists()) {
-    JsonSlurper().parse(versionMetaFile) as Map<*, *>
-} else {
-    mapOf("versionName" to "1.1.0", "versionCode" to 2, "githubRepo" to "")
+val versionJsonFile = rootProject.file("../version.json")
+val versionJsonText = if (versionJsonFile.exists()) versionJsonFile.readText() else ""
+
+fun extractJsonString(json: String, key: String, fallback: String): String {
+    val m = Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"").find(json)
+    return m?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: fallback
+}
+
+fun extractJsonInt(json: String, key: String, fallback: Int): Int {
+    val m = Regex("\"$key\"\\s*:\\s*(\\d+)").find(json)
+    return m?.groupValues?.get(1)?.toIntOrNull() ?: fallback
 }
 
 val resolvedVersionName = (project.findProperty("versionName") as String?)
-    ?: (versionMeta["versionName"] as String?) ?: "1.1.0"
+    ?: extractJsonString(versionJsonText, "versionName", "1.0.0")
 val resolvedVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull()
-    ?: (versionMeta["versionCode"] as Number?)?.toInt() ?: 2
+    ?: extractJsonInt(versionJsonText, "versionCode", 1)
 val resolvedGithubRepo = (project.findProperty("githubRepo") as String?)
     ?: System.getenv("FURQUAN_GITHUB_REPO")
-    ?: (versionMeta["githubRepo"] as String?) ?: ""
+    ?: extractJsonString(versionJsonText, "githubRepo", "furqanrahi97-eng/Open-sky-drive")
 
 val keystorePath = System.getenv("FURQUAN_KEYSTORE_PATH") ?: ""
 val keystorePassword = System.getenv("FURQUAN_KEYSTORE_PASSWORD") ?: ""
@@ -91,5 +95,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

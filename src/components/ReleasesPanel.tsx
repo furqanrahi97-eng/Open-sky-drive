@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -37,8 +37,14 @@ export function ReleasesPanel({
   onSaveRepo: (repoSlug: string) => Promise<void>;
   onNotify: (msg: string) => void;
 }) {
-  const [repoInput, setRepoInput] = useState(releaseStatus?.githubRepo || '');
+  const [repoInput, setRepoInput] = useState(releaseStatus?.githubRepo || 'furqanrahi97-eng/Open-sky-drive');
   const [savingRepo, setSavingRepo] = useState(false);
+
+  useEffect(() => {
+    if (releaseStatus?.githubRepo) {
+      setRepoInput(releaseStatus.githubRepo);
+    }
+  }, [releaseStatus?.githubRepo]);
 
   // Download & checksum verification state
   const [downloadingTag, setDownloadingTag] = useState<string | null>(null);

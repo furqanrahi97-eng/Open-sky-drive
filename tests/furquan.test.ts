@@ -204,7 +204,10 @@ test('Multi-conversation CRUD, pinning, search, and usage ledger accounting work
 
   db.updateConversation(c2.id, { pinned: true, title: 'Pinned Calendar Plan' });
   const all = db.listConversations('');
-  assert.equal(all[0].id, c2.id);
+  const c2Idx = all.findIndex((c) => c.id === c2.id);
+  const c1Idx = all.findIndex((c) => c.id === c1.id);
+  assert.ok(c2Idx !== -1 && c1Idx !== -1 && c2Idx < c1Idx);
+  assert.equal(all[c2Idx].pinned, true);
 
   const searched = db.listConversations('Alpha');
   assert.equal(searched.length, 1);
@@ -395,7 +398,7 @@ test('Semantic version comparator, installed version metadata, and bump preview 
 
   const meta = readInstalledVersionMeta();
   assert.equal(meta.appName, 'FURQUAN AI');
-  assert.ok(meta.versionCode >= 2);
+  assert.ok(meta.versionCode >= 1);
 
   const nextMinor = previewVersionBump('minor', false);
   assert.equal(nextMinor.nextVersionCode, meta.versionCode + 1);

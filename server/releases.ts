@@ -260,7 +260,11 @@ export async function fetchReleasesStatus(repoOverride?: string): Promise<Releas
       headers.Authorization = `Bearer ${token}`;
     }
 
-    const res = await fetch(apiUrl, { headers, signal: controller.signal });
+    let res = await fetch(apiUrl, { headers, signal: controller.signal });
+    if (res.status === 401 && headers.Authorization) {
+      delete headers.Authorization;
+      res = await fetch(apiUrl, { headers, signal: controller.signal });
+    }
     clearTimeout(timer);
 
     if (res.status === 404) {

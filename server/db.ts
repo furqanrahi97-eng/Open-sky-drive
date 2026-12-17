@@ -215,7 +215,7 @@ export class FurquanDatabase {
       floatingOpacity: 0.94,
       androidOverlayAcknowledged: false,
       accessibilityOptIn: false,
-      githubRepo: process.env.FURQUAN_GITHUB_REPO?.trim() || '',
+      githubRepo: process.env.FURQUAN_GITHUB_REPO?.trim() || 'furqanrahi97-eng/Open-sky-drive',
     };
     const now = new Date().toISOString();
     const stmt = this.db.prepare(
@@ -337,7 +337,7 @@ export class FurquanDatabase {
       floatingOpacity: Number(map.floatingOpacity ?? 0.94),
       androidOverlayAcknowledged: Boolean(map.androidOverlayAcknowledged ?? false),
       accessibilityOptIn: Boolean(map.accessibilityOptIn ?? false),
-      githubRepo: String(map.githubRepo ?? process.env.FURQUAN_GITHUB_REPO?.trim() ?? ''),
+      githubRepo: String(map.githubRepo || process.env.FURQUAN_GITHUB_REPO?.trim() || 'furqanrahi97-eng/Open-sky-drive'),
     };
   }
 

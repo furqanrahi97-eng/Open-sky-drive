@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Semantic version tag (e.g. v1.1.0 or v1.2.0-beta.1)'
+        description: 'Semantic version tag (e.g. v1.0.0)'
         required: false
         type: string
       release_type:
@@ -23,7 +23,7 @@ on:
           - prerelease
           - draft
       build_aab:
-        description: 'Also build and attach signed Android App Bundle (.aab)'
+        description: 'Also build and attach Android App Bundle (.aab)'
         required: true
         default: true
         type: boolean
@@ -64,6 +64,7 @@ jobs:
           set -euo pipefail
           test -f android-app/settings.gradle.kts
           test -f android-app/app/build.gradle.kts
+          test -f android-app/gradle.properties
           test -f version.json
 
           RAW_TAG=""
@@ -137,11 +138,16 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK 36 & Build Tools
+        run: |
+          SDK_BIN="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin"
+          yes | "$SDK_BIN/sdkmanager" --licenses >/dev/null || true
+          "$SDK_BIN/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
 
-      - name: Setup Gradle
+      - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
       - name: Validate Gradle dependencies & run lint check
         working-directory: android-app
@@ -162,8 +168,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK 36 & Build Tools
+        run: |
+          SDK_BIN="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin"
+          yes | "$SDK_BIN/sdkmanager" --licenses >/dev/null || true
+          "$SDK_BIN/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
       - name: Assemble Debug APK
         working-directory: android-app
         run: |
@@ -210,8 +222,15 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK 36 & Build Tools
+        run: |
+          SDK_BIN="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin"
+          yes | "$SDK_BIN/sdkmanager" --licenses >/dev/null || true
+          "$SDK_BIN/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
       - name: Decode Release Keystore Securely
         env:
